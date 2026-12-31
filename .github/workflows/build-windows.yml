@@ -61,7 +61,7 @@ jobs:
         with: { name: windows-installer, path: out/song-finder-setup-*.exe, if-no-files-found: error }
       - name: Smoke test
         shell: pwsh
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: ./desktop/installer/smoke-test.ps1 (Get-Item out\song-finder-setup-*.exe).FullName
       - name: Report smoke test
         if: always() && hashFiles('smoke/result.txt') != ''

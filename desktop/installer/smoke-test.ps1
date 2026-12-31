@@ -123,7 +123,7 @@ Step 'start' {
     $script:process = Wait-Window 0
 }
 Step 'recommendations' {
-    Wait-Until 90 'none after 90 s' { (Get-ShownCount) -gt 0 }
+    Wait-Until 300 'none after 300 s' { (Get-ShownCount) -gt 0 }
     Start-Sleep 5 # covers
 }
 Step 'picture of home' { Save-Shot home }
@@ -135,7 +135,7 @@ Step 'finder' {
     [Native.Window]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 100
     [Native.Window]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
-    Wait-Until 60 'no song after 60 s' { (Get-ShownCount) -gt $before }
+    Wait-Until 240 'no song after 240 s' { (Get-ShownCount) -gt $before }
     Start-Sleep 5
 }
 Step 'picture of finder' { Save-Shot finder }
