@@ -134,19 +134,21 @@ jobs:
   live-check:
     if: github.event_name == 'workflow_dispatch' && inputs.live_check
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
-      - name: Response shapes
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.10.2" }
+      - name: Real music services
+        run: gradle :core:test --tests '*LiveTest'
+        env:
+          LIVE: "1"
+      # An annotation is readable through the API, unlike logs on some machines.
+      - name: Report
+        if: always()
         run: |
-          show() {
-            echo "=== $1"
-            curl -sS --max-time 30 -A 'SongFinder/1.0 (Android; private app)' -o body -w 'HTTP %{http_code}\n' "$1" || true
-            head -c 1500 body || true
-            echo; rm -f body; sleep 1
-          }
-          show 'https://api.deezer.com/search?q=daft%20punk%20harder&limit=2'
-          show 'https://api.deezer.com/artist/27/related?limit=3'
-          show 'https://api.deezer.com/track/3135556'
-          show 'https://musicbrainz.org/ws/2/artist?query=artist:%22daft%20punk%22&limit=1&fmt=json'
-          show 'https://api.listenbrainz.org/1/lb-radio/artist/056e4f3e-d505-4dad-8ec1-d04f521cbb56?mode=easy&max_similar_artists=3&max_recordings_per_artist=2&pop_begin=0&pop_end=100'
-          show 'https://api.listenbrainz.org/1/lb-radio/tags?tag=trip%20hop&operator=OR&pop_begin=0&pop_end=100&count=3'
+          report=$(head -c 30000 core/build/live.txt)
+          report=${report//'%'/'%25'}
+          echo "::notice title=live::${report//$'\n'/'%0A'}"
