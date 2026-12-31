@@ -79,6 +79,11 @@ fun FinderScreen(state: AppState, actions: AppActions, nav: UiNav) = Column(Modi
     val f = state.finder
     LaunchedEffect(Unit) { if (f.current == null && !f.loading && f.error == null) actions.loadFinder() }
     val images = LocalImages.current
+    // Lives in the screen, so nothing starts while another tab is open.
+    LaunchedEffect(f.current?.track?.id, state.settings.autoPlay) {
+        val track = f.current?.track
+        if (state.settings.autoPlay && track != null && state.player.trackId != track.id) actions.togglePreview(track)
+    }
     LaunchedEffect(f.upcoming) { f.upcoming.take(2).forEach { images.get(it.track.coverUrl) } }
     var tuning by rememberSaveable { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(start = Gutter, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {

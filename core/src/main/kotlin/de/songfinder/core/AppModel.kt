@@ -55,6 +55,8 @@ data class SettingsState(
     val seeds: SeedPreferences = SeedPreferences(),
     /** Measure preview clips on the device. */
     val audioAnalysis: Boolean = true,
+    /** Start the preview when the finder shows a song. */
+    val autoPlay: Boolean = true,
     val versionName: String = "",
     val ratedCount: Int = 0,
     val importedCount: Int = 0,
@@ -87,6 +89,7 @@ interface AppActions {
     fun finishOnboarding()
     fun setExploration(value: Double)
     fun setAudioAnalysis(on: Boolean)
+    fun setAutoPlay(on: Boolean)
     fun setSpotifyClientId(id: String)
     fun connectSpotify()
     fun disconnectSpotify()

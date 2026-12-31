@@ -44,6 +44,12 @@ class LiveTest {
                 step("lookup spotify-import", { x: Track -> x.id + " " + x.previewUrl.take(30) }) { catalog.refresh(t.copy(id = "spotify:abc", previewUrl = "", isrc = "")) }
             }
             for (tag in listOf("house", "deutschrap")) step("tracksForTag $tag", { l: List<Track> -> "${l.size} ${l.take(5).map { it.artist }}" }) { catalog.tracksForTag(tag) }
+            // Cyrillic names and titles must be found too.
+            for (name in listOf("Скриптонит", "Кино")) {
+                val found = step("searchArtists $name", { l: List<Artist> -> l.take(2).joinToString { "${it.name}/${it.fans}" } }) { catalog.searchArtists(name) }?.firstOrNull()
+                if (found != null) step("relatedArtists $name", { l: List<Artist> -> "${l.size} ${l.take(6).map { it.name }}" }) { catalog.relatedArtists(found) }
+            }
+            step("lookup Cyrillic import", { x: Track -> "preview=${x.previewUrl.isNotEmpty()}" }) { catalog.refresh(Track("spotify:x", "Группа крови", "Кино")) }
             val engine = HybridEngine()
             val model = engine.fit(emptyList(), SeedPreferences(listOf(artist), listOf("house")), System.currentTimeMillis())
             step("recommend", { l: List<Recommendation> -> "${l.size}\n" + l.joinToString("\n") { "${(it.score * 100).toInt()}% ${it.track.artist} - ${it.track.title} [${it.strategy}] tags=${it.features.tags.keys.take(3)} | ${it.reason}" } }) {

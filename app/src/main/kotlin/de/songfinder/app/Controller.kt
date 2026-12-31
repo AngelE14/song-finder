@@ -85,6 +85,7 @@ class Controller(
                     lastImport = store.get("set.lastImport"),
                     seeds = store.get(APP_SEEDS)?.let { runCatching { json.decodeFromString<SeedPreferences>(it) }.getOrNull() } ?: SeedPreferences(),
                     audioAnalysis = store.get("set.audio") != "off",
+                    autoPlay = store.get("set.autoplay") != "off",
                     versionName = versionName,
                 ) to (store.get("set.onboarded") == "yes")
             }
@@ -194,8 +195,14 @@ class Controller(
 
     private fun next() = show(mutable.value.finder.upcoming.firstOrNull(), mutable.value.finder.upcoming.drop(1))
 
-    private fun show(rec: Recommendation?, upcoming: List<Recommendation>) {
+    private fun stopPreview() {
         player.stop()
+        playing = null
+        mutable.update { it.copy(player = PlayerState()) }
+    }
+
+    private fun show(rec: Recommendation?, upcoming: List<Recommendation>) {
+        stopPreview()
         finder { copy(current = rec, upcoming = upcoming, similar = emptyList()) }
         similarJob?.cancel()
         if (rec == null) return
@@ -217,6 +224,8 @@ class Controller(
         val rec = mutable.value.finder.current ?: return
         lastRated = rec
         finder { copy(canUndo = true) }
+        // The verdict says it all; with auto play, having heard it is no extra sign of liking.
+        playing = null
         next()
         if (reaction == Reaction.SAVE) saveToSpotify(rec.track)
         scope.launch {
@@ -385,6 +394,12 @@ class Controller(
     override fun setAudioAnalysis(on: Boolean) {
         settings { copy(audioAnalysis = on) }
         persist("set.audio", if (on) "on" else "off")
+    }
+
+    override fun setAutoPlay(on: Boolean) {
+        settings { copy(autoPlay = on) }
+        persist("set.autoplay", if (on) "on" else "off")
+        if (!on) stopPreview()
     }
 
     override fun setSpotifyClientId(id: String) {

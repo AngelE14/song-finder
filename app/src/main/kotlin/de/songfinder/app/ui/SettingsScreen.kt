@@ -53,6 +53,14 @@ fun SettingsScreen(state: AppState, actions: AppActions, nav: UiNav) = ScrollPag
             SecondaryButton("Bearbeiten", { nav.open(Overlay.SEEDS) }, icon = Icons.Rounded.Edit)
         }
         HorizontalDivider(color = c.onSurface.copy(alpha = .14f))
+        Row(Modifier.fillMaxWidth().toggleable(s.autoPlay, role = Role.Switch, onValueChange = actions::setAutoPlay), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Automatisch abspielen", style = MaterialTheme.typography.titleMedium)
+                Text("Im Finder startet die Hörprobe von selbst, sobald ein Song erscheint.", style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+            }
+            Switch(s.autoPlay, null)
+        }
+        HorizontalDivider(color = c.onSurface.copy(alpha = .14f))
         Row(Modifier.fillMaxWidth().toggleable(s.audioAnalysis, role = Role.Switch, onValueChange = actions::setAudioAnalysis), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Klang analysieren", style = MaterialTheme.typography.titleMedium)

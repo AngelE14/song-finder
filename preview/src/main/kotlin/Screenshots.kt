@@ -40,6 +40,7 @@ class FakeActions(initial: AppState) : AppActions {
     override fun finishOnboarding() { calls += "finishOnboarding" }
     override fun setExploration(value: Double) { calls += "exploration" }
     override fun setAudioAnalysis(on: Boolean) {}
+    override fun setAutoPlay(on: Boolean) {}
     override fun setSpotifyClientId(id: String) {}
     override fun connectSpotify() {}
     override fun disconnectSpotify() {}
@@ -138,7 +139,7 @@ private fun checkInteraction() {
     s.pointer(PointerEventType.Press, 180, 200); for (x in 190..330 step 20) s.pointer(PointerEventType.Move, x, 205)
     s.save()
     s.pointer(PointerEventType.Release, 330, 205); s.settle(2000)
-    check(s.actions.calls == listOf("react LIKE")) { s.actions.calls }
+    check(s.actions.calls - "preview" == listOf("react LIKE")) { s.actions.calls }
     check(s.actions.state.value.finder.current == recs[2])
     s.close()
     val nav = UiNav(Tab.PROFILE).apply { open(Overlay.SEARCH) }
