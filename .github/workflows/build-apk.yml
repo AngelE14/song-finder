@@ -56,7 +56,7 @@ jobs:
         name: Signing key available?
         run: echo "can_sign=$HAS_KEY" >> "$GITHUB_OUTPUT"
         env:
-          HAS_KEY: ${{ secrets.KEYSTORE_BASE64 != '' && secrets.KEYSTORE_PASSWORD != '' && secrets.KEY_ALIAS != '' }}
+          HAS_KEY: ${{ secrets.KEYSTORE_BASE64 != '' }}
 
   smoke-test:
     needs: build
@@ -104,9 +104,10 @@ jobs:
       - name: Sign
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          # The keystore itself is the secret, so one value is all that has to be set up.
+          KEYSTORE_PASSWORD: songfinder
+          KEY_ALIAS: songfinder
+          KEY_PASSWORD: songfinder
         run: |
           keystore=$RUNNER_TEMP/release.keystore
           trap 'rm -f "$keystore"' EXIT
