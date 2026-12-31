@@ -1,0 +1,152 @@
+name: APK
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+    inputs:
+      live_check:
+        description: Echte Antworten der Musikdienste ausgeben
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One run after the other per branch, so an older run can't publish after a newer one.
+concurrency:
+  group: apk-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      can_sign: ${{ steps.signing.outputs.can_sign }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.10.2" }
+      - name: Tests
+        run: gradle :core:test
+      # Unsigned on purpose: the publish job signs exactly the file that was tested, and the key never meets the build.
+      - name: APK
+        run: gradle :app:assembleRelease
+        env:
+          UPDATE_BASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/latest/download/
+      - name: Lint
+        run: gradle :app:lintRelease
+        continue-on-error: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-apk
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reports
+          path: |
+            app/build/reports/lint-results-*.html
+            app/build/outputs/mapping/release/mapping.txt
+            core/build/reports/tests
+      - id: signing
+        name: Signing key available?
+        run: echo "can_sign=$HAS_KEY" >> "$GITHUB_OUTPUT"
+        env:
+          HAS_KEY: ${{ secrets.KEYSTORE_BASE64 != '' && secrets.KEYSTORE_PASSWORD != '' && secrets.KEY_ALIAS != '' }}
+
+  smoke-test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: unsigned-apk }
+      - name: Sign with a throwaway key
+        run: |
+          keytool -genkeypair -keystore test.jks -storepass android -alias test -keyalg RSA -keysize 2048 -validity 1000 -dname CN=Test
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -n 1)
+          "$tools/zipalign" -f 4 app-release-unsigned.apk song-finder-test.apk
+          "$tools/apksigner" sign --ks test.jks --ks-pass pass:android song-finder-test.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: song-finder-test-apk, path: song-finder-test.apk }
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          disable-animations: true
+          script: ./.github/smoke-test.sh song-finder-test.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: smoke-test, path: smoke }
+
+  publish:
+    needs: [build, smoke-test]
+    if: needs.build.outputs.can_sign == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/download-artifact@v4
+        with: { name: unsigned-apk }
+      - name: Sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+        run: |
+          keystore=$RUNNER_TEMP/release.keystore
+          trap 'rm -f "$keystore"' EXIT
+          base64 -d <<< "$KEYSTORE_BASE64" > "$keystore"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -n 1)
+          "$tools/zipalign" -f 4 app-release-unsigned.apk song-finder.apk
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD song-finder.apk
+          "$tools/apksigner" verify --print-certs song-finder.apk
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=1.0.$GITHUB_RUN_NUMBER
+          # Commit subjects are untrusted text: they only travel through a file and jq.
+          if last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null); then range=$last..HEAD; else range=HEAD; fi
+          git log -n 15 --no-merges --format='- %s' "$range" > notes.txt
+          # The versioned URL always fits the checksum, even while a newer release appears.
+          jq -n --argjson versionCode "$GITHUB_RUN_NUMBER" --arg versionName "$version" --rawfile notes notes.txt \
+            --arg apkUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$version/song-finder.apk" \
+            --arg sha256 "$(sha256sum song-finder.apk | cut -d ' ' -f 1)" \
+            '{versionCode: $versionCode, versionName: $versionName, notes: ($notes | rtrimstr("\n")), apkUrl: $apkUrl, sha256: $sha256}' > version.json
+          cat version.json
+          gh release create "v$version" song-finder.apk version.json --target "$GITHUB_SHA" --title "Song Finder $version" --notes-file notes.txt --latest
+
+  live-check:
+    if: github.event_name == 'workflow_dispatch' && inputs.live_check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Response shapes
+        run: |
+          show() {
+            echo "=== $1"
+            curl -sS --max-time 30 -A 'SongFinder/1.0 (Android; private app)' -o body -w 'HTTP %{http_code}\n' "$1" || true
+            head -c 1500 body || true
+            echo; rm -f body; sleep 1
+          }
+          show 'https://api.deezer.com/search?q=daft%20punk%20harder&limit=2'
+          show 'https://api.deezer.com/artist/27/related?limit=3'
+          show 'https://api.deezer.com/track/3135556'
+          show 'https://musicbrainz.org/ws/2/artist?query=artist:%22daft%20punk%22&limit=1&fmt=json'
+          show 'https://api.listenbrainz.org/1/lb-radio/artist/056e4f3e-d505-4dad-8ec1-d04f521cbb56?mode=easy&max_similar_artists=3&max_recordings_per_artist=2&pop_begin=0&pop_end=100'
+          show 'https://api.listenbrainz.org/1/lb-radio/tags?tag=trip%20hop&operator=OR&pop_begin=0&pop_end=100&count=3'

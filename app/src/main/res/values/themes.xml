@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="start_background">#FF100C1A</color>
+
+    <!-- Only visible until Compose draws its first frame. -->
+    <style name="Theme.SongFinder" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/start_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
