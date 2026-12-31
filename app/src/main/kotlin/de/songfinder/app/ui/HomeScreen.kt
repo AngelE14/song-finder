@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -50,7 +51,8 @@ fun HomeScreen(state: AppState, actions: AppActions, nav: UiNav) = Column {
                 if (home.forYou.isNotEmpty()) item {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         SectionTitle("Für dich")
-                        LazyRow(contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        val row = rememberLazyListState()
+                        LazyRow(Modifier.mouseDrag(row), row, contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             items(home.forYou, key = { it.track.id }) { RecommendationTile(it) { openInFinder(it) } }
                         }
                     }
@@ -66,7 +68,8 @@ fun HomeScreen(state: AppState, actions: AppActions, nav: UiNav) = Column {
                 if (home.newArtists.isNotEmpty()) item {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         SectionTitle("Neue Künstler")
-                        LazyRow(contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val row = rememberLazyListState()
+                        LazyRow(Modifier.mouseDrag(row), row, contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(home.newArtists, key = { it.id }) { a ->
                                 Column(Modifier.width(112.dp).clip(MaterialTheme.shapes.medium).clickable(onClickLabel = "Songs suchen", role = Role.Button) { actions.search(a.name); nav.open(Overlay.SEARCH) }.padding(8.dp),
                                     Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {

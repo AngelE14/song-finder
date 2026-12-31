@@ -3,6 +3,8 @@ package de.songfinder.app.ui
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +27,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
@@ -148,6 +151,10 @@ fun PlayButton(track: Track, player: PlayerState, onClick: () -> Unit, modifier:
         Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, Modifier.size(size * .5f), Color.White)
     }
 }
+
+/** Lets a mouse drag a row sideways, which lists only do for fingers. Finger drags never get here, the list consumes them. */
+fun Modifier.mouseDrag(state: ScrollableState) =
+    pointerInput(state) { detectHorizontalDragGestures { change, by -> change.consume(); state.dispatchRawDelta(-by) } }
 
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier, sub: String? = null, action: (@Composable () -> Unit)? = null) =

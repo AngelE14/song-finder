@@ -1,10 +1,5 @@
 package de.songfinder.app
 
-import android.content.ContentResolver
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import de.songfinder.app.platform.*
 import de.songfinder.core.*
 import de.songfinder.core.catalog.*
 import de.songfinder.core.engine.RankRequest
@@ -12,6 +7,7 @@ import de.songfinder.core.engine.TasteEngine
 import de.songfinder.core.engine.TasteModel
 import de.songfinder.core.importer.ExportParser
 import de.songfinder.core.net.UrlHttp
+import de.songfinder.core.net.enc
 import de.songfinder.core.spotify.*
 import de.songfinder.core.update.UpdateChecker
 import de.songfinder.core.update.UpdateInfo
@@ -19,11 +15,13 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.InputStream
+import java.io.OutputStream
 
 private const val APP_SEEDS = "set.seeds"
 private val spotifyOrigins = setOf(Origin.SPOTIFY_LIKED, Origin.SPOTIFY_PLAYLIST, Origin.SPOTIFY_ALBUM, Origin.SPOTIFY_TOP, Origin.SPOTIFY_RECENT)
 
-/** Screens the controller can't open itself because they need an Activity. */
+/** Screens the controller can't open itself because they need a window. */
 interface FilePicker {
     fun openExport()
     fun createDataFile(name: String)
@@ -31,7 +29,7 @@ interface FilePicker {
 
 /** Connects UI, engine, catalogue and storage. All state changes happen on the main thread. */
 class Controller(
-    private val context: Context,
+    private val platform: Platform,
     private val engine: TasteEngine,
     private val versionCode: Int,
     private val versionName: String,
@@ -40,7 +38,7 @@ class Controller(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val json = Json { ignoreUnknownKeys = true }
     private val http = UrlHttp()
-    private val store: Store = SqliteStore(context)
+    private val store = platform.store
     private val musicBrainz = MusicBrainzTags(http, store)
 
     private val mutable = MutableStateFlow(AppState())
@@ -48,17 +46,16 @@ class Controller(
     private val settings get() = mutable.value.settings
 
     private val catalog: Catalog = DeezerCatalog(
-        http, store, PreviewAudioAnalyzer(), musicBrainz, { settings.audioAnalysis },
+        http, store, platform.analyzer, musicBrainz, { settings.audioAnalysis },
         ListenBrainz(http, store, musicBrainz), { settings.exploration },
     )
     private val recommender = Recommender(catalog, store)
-    private val auth = SpotifyAuth(http, KeystoreSecrets(context), { settings.spotifyClientId })
+    private val auth = SpotifyAuth(http, platform.secrets, { settings.spotifyClientId })
     private val spotify = SpotifyApi(http, auth)
     private val checker = updateBaseUrl.takeIf { it.isNotBlank() }?.let { UpdateChecker(http, it) }
-    private val updater = Updater(context)
     private var update: UpdateInfo? = null
 
-    private val player = PreviewPlayer(context, ::onPreviewEnded, onError = { say("Die Hörprobe lässt sich nicht abspielen.") })
+    private val player = platform.player(::onPreviewEnded, onError = { say("Die Hörprobe lässt sich nicht abspielen.") })
 
     var picker: FilePicker? = null
 
@@ -329,7 +326,7 @@ class Controller(
     }
 
     private fun browse(url: String) {
-        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        runCatching { platform.browse(url) }
             .onFailure { say("Auf dem Gerät gibt es keine App, die den Link öffnen kann.") }
     }
 
@@ -339,7 +336,7 @@ class Controller(
             val link = if (uri.startsWith("spotify:track:")) {
                 "https://open.spotify.com/track/${uri.substringAfterLast(':')}"
             } else {
-                "https://open.spotify.com/search/${Uri.encode("${track.artist} ${track.title}")}"
+                "https://open.spotify.com/search/${enc("${track.artist} ${track.title}").replace("+", "%20")}"
             }
             browse(link)
         }
@@ -412,10 +409,10 @@ class Controller(
         browse(auth.beginLogin())
     }
 
-    fun finishSpotifyLogin(callback: Uri) {
+    fun finishSpotifyLogin(callback: String) {
         scope.launch {
             try {
-                auth.finishLogin(callback.toString())
+                auth.finishLogin(callback)
                 val name = attempt { spotify.me().second }.orEmpty()
                 persist("set.spotifyName", name)
                 settings { copy(spotifyConnected = true, spotifyName = name) }
@@ -467,12 +464,12 @@ class Controller(
 
     override fun pickExportFile() { picker?.openExport() }
 
-    fun importExport(resolver: ContentResolver, uri: Uri) {
+    fun importExport(open: () -> InputStream?) {
         if (settings.importProgress != null) return
         settings { copy(importProgress = "Datei wird gelesen …") }
         scope.launch {
             try {
-                val result = io { resolver.openInputStream(uri) }!!.use { input ->
+                val result = io(open)!!.use { input ->
                     ExportParser().parse(input) { step -> scope.launch { if (settings.importProgress != null) settings { copy(importProgress = step) } } }
                 }
                 if (result.feedback.isNotEmpty()) {
@@ -533,12 +530,12 @@ class Controller(
 
     override fun exportOwnData() { picker?.createDataFile("song-finder-daten.json") }
 
-    fun writeData(resolver: ContentResolver, uri: Uri) {
+    fun writeData(open: () -> OutputStream?) {
         scope.launch {
             val ok = attempt {
                 io {
                     val data = """{"seeds":${json.encodeToString(settings.seeds)},"shown":${json.encodeToString(store.shown())},"feedback":${json.encodeToString(store.allFeedback())}}"""
-                    resolver.openOutputStream(uri, "wt")!!.use { it.write(data.toByteArray()) }
+                    open()!!.use { it.write(data.toByteArray()) }
                 }
             }
             say(if (ok != null) "Deine Daten wurden gespeichert." else "Die Datei konnte nicht geschrieben werden.")
@@ -578,7 +575,7 @@ class Controller(
         updateState(UpdateState.Downloading(0f))
         scope.launch {
             try {
-                updater.update(info.apkUrl, info.sha256) { updateState(UpdateState.Downloading(it)) }
+                platform.update(info.apkUrl, info.sha256) { updateState(UpdateState.Downloading(it)) }
                 updateState(UpdateState.Idle)
             } catch (e: CancellationException) {
                 throw e

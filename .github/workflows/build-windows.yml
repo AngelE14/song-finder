@@ -1,0 +1,134 @@
+name: Windows
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.10.2" }
+      - name: Tests and jars
+        run: gradle :desktop:test :desktop:installDist 2>&1 | tee build.log
+        env:
+          UPDATE_BASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/windows/
+      - name: App with its own Java
+        run: |
+          jpackage --type app-image --dest out --name "Song Finder" --vendor "Song Finder" \
+            --app-version "1.0.$GITHUB_RUN_NUMBER" --icon desktop/installer/icon.ico \
+            --input desktop/build/install/desktop/lib --main-jar desktop.jar --main-class de.songfinder.desktop.MainKt \
+            --java-options -Djava.net.useSystemProxies=true --java-options -Xmx512m \
+            --add-modules java.base,java.desktop,java.sql,java.naming,jdk.unsupported,jdk.crypto.ec,jdk.localedata,jdk.accessibility \
+            --jlink-options "--strip-debug --no-man-pages --no-header-files --strip-native-commands --include-locales=de,en" 2>&1 | tee -a build.log
+      - name: Installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --version 6.7.1 -y --no-progress 2>&1 | Tee-Object -Append build.log }
+          & $iscc "/DVersion=1.0.$env:GITHUB_RUN_NUMBER" "/DSourceDir=$pwd\out\Song Finder" "/O$pwd\out" desktop\installer\song-finder.iss 2>&1 | Tee-Object -Append build.log
+      # Logs and artifacts can't be read from every machine, but annotations can, through the API.
+      - name: Report failed build
+        if: failure()
+        shell: python
+        run: |
+          import glob, pathlib, sys
+          import xml.etree.ElementTree as ET
+          sys.stdout.reconfigure(encoding="utf-8")
+          report = "\n".join(
+              f"{case.get('classname')}.{case.get('name')}: {problem.get('message')}"
+              for path in glob.glob("desktop/build/test-results/test/*.xml")
+              for case in ET.parse(path).iter("testcase") for problem in case if problem.tag in ("failure", "error"))[:15000]
+          title, log = ("tests" if report else "build"), pathlib.Path("build.log")
+          if not report and log.exists(): report = log.read_text("utf-8", "replace")[-15000:]
+          print(f"::notice title={title}::" + report.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
+      - uses: actions/upload-artifact@v4
+        with: { name: windows-installer, path: out/song-finder-setup-*.exe, if-no-files-found: error }
+      - name: Smoke test
+        shell: pwsh
+        timeout-minutes: 15
+        run: ./desktop/installer/smoke-test.ps1 (Get-Item out\song-finder-setup-*.exe).FullName
+      - name: Report smoke test
+        if: always() && hashFiles('smoke/result.txt') != ''
+        run: |
+          report=$(tail -c 30000 smoke/result.txt | tr -d '\r')
+          report=${report//'%'/'%25'}
+          echo "::notice title=smoke::${report//$'\n'/'%0A'}"
+      # One step per picture: a step may only have ten annotations.
+      - name: Report picture of home
+        if: always() && hashFiles('smoke/home.jpg') != ''
+        run: base64 -w 45000 smoke/home.jpg | awk '{ print "::notice title=shot-home-" NR "::" $0 }'
+      - name: Report picture of finder
+        if: always() && hashFiles('smoke/finder.jpg') != ''
+        run: base64 -w 45000 smoke/finder.jpg | awk '{ print "::notice title=shot-finder-" NR "::" $0 }'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows-smoke, path: smoke }
+
+  publish:
+    needs: build
+    # The named branch is temporary: remove it once it is merged.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || github.ref == 'refs/heads/claude/project-thread-ieb584'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: windows-publish
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/download-artifact@v4
+        with: { name: windows-installer }
+      # One rolling release. The "latest" release belongs to the Android app and its updater, so this one must never take that place.
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=1.0.$GITHUB_RUN_NUMBER
+          setup=song-finder-setup-$version.exe
+          # The first line of the release text names the published commit; the tag itself never moves.
+          last=$(gh release view windows --json body --jq .body 2>/dev/null | head -n 1 | grep -oE '[0-9a-f]{40}' || true)
+          if [ -n "$last" ] && git merge-base --is-ancestor "$last" HEAD; then range=$last..HEAD; else range=HEAD; fi
+          # Commit subjects are untrusted text: they only travel through a file and jq.
+          git log -n 15 --no-merges --format='- %s' "$range" -- desktop app core > notes.txt
+          jq -n --argjson versionCode "$GITHUB_RUN_NUMBER" --arg versionName "$version" --rawfile notes notes.txt \
+            --arg apkUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/windows/$setup" \
+            --arg sha256 "$(sha256sum "$setup" | cut -d ' ' -f 1)" \
+            '{versionCode: $versionCode, versionName: $versionName, notes: ($notes | rtrimstr("\n")), apkUrl: $apkUrl, sha256: $sha256}' > version.json
+          cat version.json
+          { printf 'Version %s (%s)\n\nZum Installieren song-finder-setup.exe herunterladen und öffnen. Danach aktualisiert sich die App selbst.\n\n' "$version" "$GITHUB_SHA"; cat notes.txt; } > body.txt
+
+          # No --target: a token without workflow rights may not tag a commit that changes workflows.
+          gh release view windows > /dev/null 2>&1 || gh release create windows --title "Song Finder für Windows" --notes "" --latest=false
+          # The installer comes first, so version.json never points to a missing file.
+          gh release upload windows "$setup" --clobber
+          gh release upload windows version.json --clobber
+          cp "$setup" song-finder-setup.exe
+          gh release upload windows song-finder-setup.exe --clobber
+          gh release edit windows --notes-file body.txt --latest=false
+          gh release view windows --json assets --jq '.assets[].name' | grep -E '^song-finder-setup-[0-9.]+\.exe$' | sort -V | head -n -3 |
+            while read -r old; do gh release delete-asset windows "$old" --yes; done
+      - name: Android release is still the latest
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          echo "$latest"
+          if [[ $latest == windows* ]]; then echo "::error::The Windows release replaced the Android one as latest"; exit 1; fi
