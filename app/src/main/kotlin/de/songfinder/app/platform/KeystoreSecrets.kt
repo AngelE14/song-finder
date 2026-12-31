@@ -11,10 +11,10 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** Small secrets (tokens), encrypted with a key that never leaves the AndroidKeyStore. Blocking. */
-class KeystoreSecrets(context: Context) {
+class KeystoreSecrets(context: Context) : de.songfinder.core.spotify.SecretStore {
     private val prefs = context.applicationContext.getSharedPreferences("secrets", Context.MODE_PRIVATE)
 
-    @Synchronized fun save(key: String, value: String) {
+    @Synchronized override fun save(key: String, value: String) {
         val stored = try {
             encrypt(key, value)
         } catch (e: Exception) {
@@ -26,7 +26,7 @@ class KeystoreSecrets(context: Context) {
     }
 
     /** Null when missing or no longer readable; the user then has to sign in again. */
-    @Synchronized fun load(key: String): String? {
+    @Synchronized override fun load(key: String): String? {
         val stored = prefs.getString(key, null) ?: return null
         return try {
             val (iv, data) = stored.split(":").map { Base64.decode(it, Base64.NO_WRAP) }
@@ -38,7 +38,7 @@ class KeystoreSecrets(context: Context) {
         }
     }
 
-    @Synchronized fun delete(key: String) { prefs.edit().remove(key).commit() }
+    @Synchronized override fun delete(key: String) { prefs.edit().remove(key).commit() }
 
     private fun encrypt(name: String, value: String): String {
         val c = cipher(name) { init(Cipher.ENCRYPT_MODE, secretKey()) }
