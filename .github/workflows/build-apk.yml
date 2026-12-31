@@ -111,7 +111,12 @@ jobs:
         run: |
           keystore=$RUNNER_TEMP/release.keystore
           trap 'rm -f "$keystore"' EXIT
-          base64 -d <<< "$KEYSTORE_BASE64" > "$keystore"
+          # Phones like to add spaces or line breaks when copying.
+          value=$(tr -d '[:space:]' <<< "$KEYSTORE_BASE64")
+          if ! base64 -d <<< "$value" > "$keystore" 2>/dev/null || ! keytool -list -keystore "$keystore" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+            echo "::error::KEYSTORE_BASE64 ist nicht der erwartete Schluessel. Laenge ${#value}, erwartet 3456."
+            exit 1
+          fi
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -n 1)
           "$tools/zipalign" -f 4 app-release-unsigned.apk song-finder.apk
           "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD song-finder.apk
