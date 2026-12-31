@@ -122,7 +122,7 @@ class Controller(
     }
 
     private fun enrich() {
-        enrichJob?.cancel()
+        if (enrichJob?.isActive == true) return
         enrichJob = scope.launch {
             val open = io {
                 store.allFeedback().filter { it.features.tags.isEmpty() && it.track.key !in enriched }
@@ -256,6 +256,8 @@ class Controller(
             store.markShown(track.key, time)
         }
         refit()
+        // Tags that were not there in time are fetched now, so this reaction still teaches something.
+        if (features.tags.isEmpty()) enrich()
     }
 
     private fun known(track: Track): Recommendation? = mutable.value.run {

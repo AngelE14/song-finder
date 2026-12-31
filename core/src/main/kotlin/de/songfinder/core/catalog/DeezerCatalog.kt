@@ -6,6 +6,7 @@ import kotlin.random.Random
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -38,6 +39,7 @@ class DeezerCatalog(
     ) {
         fun toArtist() = Artist("$PREFIX$id", name, pictureBig ?: pictureMedium.orEmpty(), fans)
     }
+    @Serializable private data class DzRef(val id: Long)
     @Serializable private data class DzAlbum(
         val id: Long = 0, val title: String = "", @SerialName("cover_big") val coverBig: String? = null, @SerialName("cover_medium") val coverMedium: String? = null,
     )
@@ -95,7 +97,10 @@ class DeezerCatalog(
 
     /** Songs of typical artists for the tag; a random part of them, so repeated calls bring new songs. */
     override suspend fun tracksForTag(tag: String, limit: Int): List<Track> = coroutineScope {
-        val names = tagSource.artistsForTag(tag, 40).shuffled(random).take((limit / 2).coerceIn(4, 15))
+        // MusicBrainz is often overloaded, then public Deezer playlists for the tag stand in.
+        val tagged = try { withTimeoutOrNull(4_000) { tagSource.artistsForTag(tag, 40) } } catch (e: CatalogException) { null }
+        if (tagged.isNullOrEmpty()) return@coroutineScope playlistTracks(tag, limit)
+        val names = tagged.shuffled(random).take((limit / 2).coerceIn(4, 15))
         var failure: CatalogException? = null
         val perArtist = names.map { name ->
             async { try { resolve(name)?.let { topTracks(it, 6) } } catch (e: CatalogException) { failure = e; null } }
@@ -103,6 +108,12 @@ class DeezerCatalog(
         failure?.let { if (perArtist.isEmpty()) throw it }
         // One song per artist in turn, so no artist fills the front of the list.
         (0 until 6).flatMap { i -> perArtist.mapNotNull { it.getOrNull(i) } }.distinctBy { it.key }.take(limit)
+    }
+
+    private suspend fun playlistTracks(tag: String, limit: Int): List<Track> {
+        val lists = api("/search/playlist?q=${enc(tag)}&limit=5")?.get("data").listOf<DzRef>()
+        val list = lists.randomOrNull(random) ?: return emptyList()
+        return tracks("/playlist/${list.id}/tracks?limit=100").shuffled(random).distinctBy { it.artistId }.take(limit)
     }
 
     override suspend fun refresh(track: Track): Track {

@@ -5,6 +5,9 @@ import de.songfinder.core.engine.TasteModel
 import java.util.Calendar
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -16,7 +19,9 @@ class Recommender(
     private val store: Store,
     private val now: () -> Long = System::currentTimeMillis,
     /** How long slow lookups (tags at 1 request/s, clip analysis) may improve a batch. */
-    private val featureBudgetMs: Long = 9_000,
+    private val featureBudgetMs: Long = 4_000,
+    /** Lookups that miss the budget finish here and are cached for the next batch. */
+    private val background: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
     suspend fun recommend(
         model: TasteModel, limit: Int, exploration: Double, discovery: Boolean, exclude: Set<String> = emptySet(),
@@ -37,9 +42,8 @@ class Recommender(
 
     private suspend fun List<Candidate>.withFeatures(): List<Candidate> {
         val found = java.util.concurrent.ConcurrentHashMap<String, TrackFeatures>()
-        withTimeoutOrNull(featureBudgetMs) {
-            map { c -> async { attempt { catalog.features(c.track) }?.let { found[c.track.id] = it } } }.awaitAll()
-        }
+        val lookups = map { c -> background.async { attempt { catalog.features(c.track) }?.let { found[c.track.id] = it } } }
+        withTimeoutOrNull(featureBudgetMs) { lookups.awaitAll() }
         return map { c ->
             val f = found[c.track.id] ?: return@map c
             c.copy(features = f.copy(tags = f.tags.ifEmpty { c.features.tags }))

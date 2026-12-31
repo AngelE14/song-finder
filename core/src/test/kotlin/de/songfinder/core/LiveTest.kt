@@ -43,6 +43,7 @@ class LiveTest {
                 step("refresh", { x: Track -> "preview=${x.previewUrl.take(40)}" }) { catalog.refresh(t.copy(previewUrl = "")) }
                 step("lookup spotify-import", { x: Track -> x.id + " " + x.previewUrl.take(30) }) { catalog.refresh(t.copy(id = "spotify:abc", previewUrl = "", isrc = "")) }
             }
+            for (tag in listOf("house", "deutschrap")) step("tracksForTag $tag", { l: List<Track> -> "${l.size} ${l.take(5).map { it.artist }}" }) { catalog.tracksForTag(tag) }
             val engine = HybridEngine()
             val model = engine.fit(emptyList(), SeedPreferences(listOf(artist), listOf("house")), System.currentTimeMillis())
             step("recommend", { l: List<Recommendation> -> "${l.size}\n" + l.joinToString("\n") { "${(it.score * 100).toInt()}% ${it.track.artist} - ${it.track.title} [${it.strategy}] tags=${it.features.tags.keys.take(3)} | ${it.reason}" } }) {
