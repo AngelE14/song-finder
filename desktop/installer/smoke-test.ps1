@@ -154,7 +154,8 @@ Step 'update while running' {
     Assert ((Get-ShownCount) -gt 0) 'data is lost'
 }
 Step 'no errors in app.log' {
-    Assert (-not (Select-String '\w(Exception|Error)\b' "$data\app.log" -ErrorAction Ignore)) 'see below'
+    # No file means nothing went wrong.
+    Assert (-not (Test-Path "$data\app.log") -or -not (Select-String '\w(Exception|Error)\b' "$data\app.log")) 'see below'
 }
 Step 'uninstall while running' {
     Invoke-Program "$app\unins000.exe" 120 '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
