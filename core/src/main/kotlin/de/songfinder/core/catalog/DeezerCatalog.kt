@@ -39,7 +39,7 @@ class DeezerCatalog(
     ) {
         fun toArtist() = Artist("$PREFIX$id", name, pictureBig ?: pictureMedium.orEmpty(), fans)
     }
-    @Serializable private data class DzRef(val id: Long)
+    @Serializable private data class DzList(val id: Long, val title: String = "")
     @Serializable private data class DzAlbum(
         val id: Long = 0, val title: String = "", @SerialName("cover_big") val coverBig: String? = null, @SerialName("cover_medium") val coverMedium: String? = null,
     )
@@ -69,7 +69,8 @@ class DeezerCatalog(
         var failure: Exception? = null
         suspend fun <T> source(block: suspend () -> List<T>): List<T>? = try { block() } catch (e: CatalogException) { failure = e; null }
         val fromDeezer = async { source { artistId(artist)?.let { artists("/artist/$it/related?limit=$limit") }.orEmpty() } }
-        val fromListeners = async { similar?.let { s -> source { s.similarArtists(artist.name, adventurous()) } } }
+        // The listener data waits in MusicBrainz's one-per-second queue; past this Deezer's list has to do.
+        val fromListeners = async { similar?.let { s -> withTimeoutOrNull(4_000) { source { s.similarArtists(artist.name, adventurous()) } } } }
         val deezer = fromDeezer.await()
         val listeners = fromListeners.await()
         failure?.let { if (deezer.isNullOrEmpty() && listeners.isNullOrEmpty()) throw it }
@@ -111,8 +112,9 @@ class DeezerCatalog(
     }
 
     private suspend fun playlistTracks(tag: String, limit: Int): List<Track> {
-        val lists = api("/search/playlist?q=${enc(tag)}&limit=5")?.get("data").listOf<DzRef>()
-        val list = lists.randomOrNull(random) ?: return emptyList()
+        val lists = api("/search/playlist?q=${enc(tag)}&limit=5")?.get("data").listOf<DzList>()
+        // The search also returns mixed playlists (schlager under "deutschrap"), so the title has to name the tag.
+        val list = lists.filter { squash(tag) in squash(it.title) }.randomOrNull(random) ?: return emptyList()
         return tracks("/playlist/${list.id}/tracks?limit=100").shuffled(random).distinctBy { it.artistId }.take(limit)
     }
 

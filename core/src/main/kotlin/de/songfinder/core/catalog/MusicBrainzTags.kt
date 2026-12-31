@@ -28,7 +28,7 @@ private val SYNONYMS = mapOf(
     "nu soul" to "neo soul", "latin music" to "latin", "ambient music" to "ambient",
 )
 
-private fun squash(s: String) = s.replace("&", "and").filter(Char::isLetterOrDigit)
+internal fun squash(s: String) = s.lowercase().replace("&", "and").filter(Char::isLetterOrDigit)
 private val VOCABULARY = GENRES.associateBy(::squash) + SYNONYMS.mapKeys { squash(it.key) }
 
 private val NOISE = setOf(
