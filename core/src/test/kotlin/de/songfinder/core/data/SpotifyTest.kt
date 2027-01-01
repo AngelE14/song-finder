@@ -47,6 +47,14 @@ class SpotifyTest {
         assertFalse(auth.connected)
     }
 
+    @Test fun tabFromAnEarlierClickAndSlashBeforeQueryStillWork() = runBlocking {
+        val auth = SpotifyAuth(FakeHttp { token() }, secrets, { "cid" }, time.clock)
+        val state = Regex("state=([^&]+)").find(auth.beginLogin())!!.groupValues[1]
+        auth.beginLogin()
+        auth.finishLogin("$SPOTIFY_REDIRECT_URI/?code=c&state=$state")
+        assertTrue(auth.connected)
+    }
+
     @Test fun refreshRunsOnceAndKeepsOldRefreshToken() = runBlocking {
         val http = FakeHttp { token(if ("authorization_code" in it.body!!) "first" else null) }
         val auth = login(http)

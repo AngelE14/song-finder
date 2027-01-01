@@ -10,6 +10,7 @@ import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import de.songfinder.app.ClipPlayer
 import de.songfinder.core.PlayerState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,9 +25,9 @@ class PreviewPlayer(
     context: Context,
     private val onFinished: (trackId: String, listenedMs: Long) -> Unit,
     private val onError: (trackId: String) -> Unit = {},
-) {
+) : ClipPlayer {
     private val _state = MutableStateFlow(PlayerState())
-    val state: StateFlow<PlayerState> = _state.asStateFlow()
+    override val state: StateFlow<PlayerState> = _state.asStateFlow()
 
     private val audio = context.getSystemService(AudioManager::class.java)
     private val main = Handler(Looper.getMainLooper())
@@ -64,7 +65,7 @@ class PreviewPlayer(
         })
     }
 
-    fun toggle(trackId: String, url: String) {
+    override fun toggle(trackId: String, url: String) {
         val s = _state.value
         when {
             player == null || s.trackId != trackId -> start(trackId, url)
@@ -74,7 +75,7 @@ class PreviewPlayer(
         }
     }
 
-    fun stop() = close(positionMs)
+    override fun stop() = close(positionMs)
 
     private fun start(trackId: String, url: String) {
         stop()

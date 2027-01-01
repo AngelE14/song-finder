@@ -55,6 +55,15 @@ class LiveTest {
             step("recommend", { l: List<Recommendation> -> "${l.size}\n" + l.joinToString("\n") { "${(it.score * 100).toInt()}% ${it.track.artist} - ${it.track.title} [${it.strategy}] tags=${it.features.tags.keys.take(3)} | ${it.reason}" } }) {
                 Recommender(catalog, store).recommend(model, 10, 0.35, false)
             }
+            // A first start with German rap, cold cache: how long, and does anything off-genre slip in?
+            val cold = MemoryStore()
+            val coldMb = MusicBrainzTags(http, cold)
+            val coldCatalog = DeezerCatalog(http, cold, null, coldMb, { false }, ListenBrainz(http, cold, coldMb), { 0.35 })
+            val rappers = listOf("Apache 207", "Haftbefehl", "Kool Savas").mapNotNull { coldCatalog.searchArtists(it).firstOrNull() }
+            val rap = engine.fit(emptyList(), SeedPreferences(rappers, listOf("hip hop", "deutschrap")), System.currentTimeMillis())
+            for (discovery in listOf(false, true)) step("cold rap discovery=$discovery", { l: List<Recommendation> -> "${l.size}\n" + l.joinToString("\n") { "${it.track.artist} - ${it.track.title} [${it.strategy}] ${it.features.tags.keys.take(3)}" } }) {
+                Recommender(coldCatalog, cold).recommend(rap, 11, 0.35, discovery)
+            }
         }
     }
 

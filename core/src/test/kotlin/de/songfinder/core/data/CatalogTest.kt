@@ -108,6 +108,25 @@ class CatalogTest {
         assertEquals(4, t.size)
     }
 
+    @Test fun tagFallbackTakesOnlyPlaylistsNamedAfterTheTag() = runBlocking {
+        val http = FakeHttp {
+            when {
+                "/search/playlist" in it.url -> json("""{"data":[{"id":1,"title":"Party Mix"},{"id":2,"title":"Deutsch-Rap 2026"}]}""")
+                "/playlist/2/" in it.url -> data(dzTrack(1, "a", "A"))
+                else -> data(dzTrack(2, "Schlager", "B"))
+            }
+        }
+        assertEquals(listOf("A"), deezer(http).tracksForTag("deutsch rap", 4).map { it.artist })
+    }
+
+    @Test fun relatedDoesNotWaitForSlowListenerData() = runBlocking {
+        val http = FakeHttp { data(dzArtist(1, "One")) }
+        val c = deezer(http, similar = { _, _ -> kotlinx.coroutines.delay(60_000); emptyList() })
+        val start = System.currentTimeMillis()
+        assertEquals(listOf("One"), c.relatedArtists(Artist("deezer:5", "Seed")).map { it.name })
+        assertTrue(System.currentTimeMillis() - start < 20_000)
+    }
+
     private fun featureHttp(bpm: String = "0") = FakeHttp {
         when {
             "/album/7" in it.url -> json("""{"id":7,"release_date":"2015-03-01","genres":{"data":[{"name":"Rap/Hip Hop"},{"name":"Electro"}]}}""")
