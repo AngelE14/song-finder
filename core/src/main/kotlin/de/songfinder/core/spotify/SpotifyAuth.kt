@@ -59,8 +59,9 @@ class SpotifyAuth(
     fun beginLogin(): String {
         val id = clientId().trim()
         if (id.isEmpty()) throw SpotifyException(SpotifyException.Kind.OTHER, "Trage zuerst deine Spotify Client-ID ein.")
-        val pending = Pending(randomText(64), randomText(24), id)
-        secrets.save(PENDING, tolerantJson.encodeToString(pending))
+        // Reused while a login is open: after a second click, the browser tab of the first one must still work.
+        val pending = pending()?.takeIf { it.clientId == id }
+            ?: Pending(randomText(64), randomText(24), id).also { secrets.save(PENDING, tolerantJson.encodeToString(it)) }
         return "https://accounts.spotify.com/authorize?" + form(
             "client_id" to id, "response_type" to "code", "redirect_uri" to SPOTIFY_REDIRECT_URI, "scope" to SCOPES,
             "state" to pending.state, "code_challenge_method" to "S256", "code_challenge" to codeChallenge(pending.verifier),
@@ -69,9 +70,10 @@ class SpotifyAuth(
 
     /** @param callbackUrl the full songfinder://spotify-callback?... URL that opened the app. */
     suspend fun finishLogin(callbackUrl: String): Unit = mutex.withLock {
-        val query = callbackUrl.takeIf { it.startsWith("$SPOTIFY_REDIRECT_URI?") }?.substringAfter('?')?.substringBefore('#').orEmpty()
+        // Windows and some browsers hand the link over with a slash before the query.
+        val query = callbackUrl.takeIf { it.substringBefore('?').removeSuffix("/") == SPOTIFY_REDIRECT_URI }?.substringAfter('?', "")?.substringBefore('#').orEmpty()
             .split("&").associate { decode(it.substringBefore("=")) to decode(it.substringAfter("=", "")) }
-        val pending = secrets.load(PENDING)?.let { attemptParse { tolerantJson.decodeFromString<Pending>(it) } }
+        val pending = pending()
         // Any app may call our URL. A foreign call must not end the real login, so the pending entry stays.
         if (pending == null || query["state"] != pending.state) throw SpotifyException(SpotifyException.Kind.OTHER, "Die Anmeldung passt nicht zu dieser App. Bitte starte sie neu.")
         val code = query["code"]
@@ -103,6 +105,7 @@ class SpotifyAuth(
 
     fun disconnect() { secrets.delete(TOKENS); secrets.delete(PENDING) }
 
+    private fun pending() = secrets.load(PENDING)?.let { attemptParse { tolerantJson.decodeFromString<Pending>(it) } }
     private fun tokens() = secrets.load(TOKENS)?.let { attemptParse { tolerantJson.decodeFromString<Tokens>(it) } }
     private fun save(a: TokenAnswer, refresh: String, id: String) =
         secrets.save(TOKENS, tolerantJson.encodeToString(Tokens(a.access, refresh, clock.now() + a.expiresIn * 1000, id)))
